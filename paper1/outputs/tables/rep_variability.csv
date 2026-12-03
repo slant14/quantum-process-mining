@@ -1,0 +1,8 @@
+run,toolchain,repetitions,circuits,ok_in_all_reps,sequence_changes,status_changes,changing_circuits
+cirq-p1-grid-ext,cirq,3,161,132,0,0,
+kirin-fixpoint,kirin,3,337,253,0,0,
+qiskit-L2-grid-s42-ext,qiskit,3,161,150,0,0,
+v1,bqskit,3,176,144,15,0,qft_indep_n008 qft_indep_n010 qft_indep_n024 qft_indep_n032 qpeexact_indep_n006 qpeexact_indep_n007 qpeexact_indep_n008 qpeexact_indep_n010 qpeexact_indep_n012 qpeexact_indep_n014 qpeexact_indep_n016 qpeexact_indep_n020 qpeexact_indep_n024 qpeexact_indep_n032 qwalk_indep_n005
+v1,cirq,3,176,169,0,0,
+v1,pennylane,3,176,162,0,0,
+v1,qiskit,3,176,176,0,0,
