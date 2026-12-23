@@ -5,11 +5,16 @@ the team approves the pull request that adds this file.
 
 **Sources.** Statements about the data refer to the merged v2 log
 `results/merged_v2/event_log.csv` (Zenodo record 23614607, SHA-256 in
-`paper1/data/CHECKSUMS.txt`) and are checked by `paper1/scripts/check_cases.py`, which
-also writes the tables referred to below:
+`paper1/data/CHECKSUMS.txt`) and to its OCEL 2.0 export
+`results/merged_v2/event_log.ocel.sqlite` (Git LFS). They are checked by
+`paper1/scripts/check_cases.py`, which also writes the tables referred to below;
+`paper1/scripts/test_check_cases.py` breaks the data on purpose and confirms that each
+check catches the fault:
 
 ```bash
-python paper1/scripts/check_cases.py   # exits with status 1 if a check fails
+git lfs pull --include="results/merged_v2/event_log.ocel.sqlite"   # once, 1.5 GB
+python paper1/scripts/check_cases.py        # exits with status 1 if a check fails
+python paper1/scripts/test_check_cases.py   # exits with status 1 if a fault goes unnoticed
 ```
 
 Terms and decisions D1–D6 are those of [research_questions.md](research_questions.md).
@@ -17,43 +22,47 @@ Terms and decisions D1–D6 are those of [research_questions.md](research_questi
 ## 1. The case key
 
 A **case** is one complete compilation of one circuit by one toolchain under one
-configuration in one repetition. In the merged log its key is
+configuration in one repetition. In the merged log its identifier is
 
 ```
 case_id = <run>/<toolchain>__<circuit_id>__r<rep>
 ```
 
-The case ID does not encode the configuration (`opt_level`, `topology`, `seed`); the run
-folder does, because every setting has its own run folder. `check_cases.py` asserts on the
-full log (1,773,352 events, 18,947 cases) that:
+and its key has nine attributes: `run`, `toolchain`, `circuit_id`, `topology`,
+`opt_level`, `seed` and `rep` are columns of `event_log.csv`; `device_qubits` and
+`mem_traced` are attributes of the case's `compilation` object in the OCEL export, which
+`merge_logs.py` copies from the run folders' `cases.csv` (its `ocel:oid` is the
+`case_id`). The case ID does not encode the configuration (`opt_level`, `topology`,
+`seed`); the run folder does, because every setting has its own run folder.
+`check_cases.py` asserts on the full log (1,773,352 events, 18,947 cases) and the 18,947
+OCEL compilation objects that:
 
 | Check | Result |
 |---|---|
+| no event has a missing or empty `case_id`, `run`, `toolchain`, `circuit_id`, `topology`, `opt_level`, `seed`, `rep`, `run_token`, `num_qubits`, `selection_tier` or `status` | ✓ 1,773,352 events |
+| no OCEL compilation object has a missing `run`, `opt_level`, `seed`, `rep`, `topology`, `device_qubits` or `mem_traced` | ✓ 18,947 objects |
 | every case has exactly one outcome event | ✓ 18,947 |
-| `run`, `toolchain`, `circuit_id`, `topology`, `opt_level`, `seed`, `rep`, `run_token`, `num_qubits`, `selection_tier` and `status` are constant within a case | ✓ |
+| the attributes above are constant within a case | ✓ |
 | `case_id` is exactly `<run>/<toolchain>__<circuit_id>__r<rep>` | ✓ |
-| each `case_id` maps to exactly one (`run`, `toolchain`, `circuit_id`, `topology`, `opt_level`, `seed`, `rep`), and each such combination to one `case_id` | ✓ 18,947 keys |
+| each `case_id` maps to exactly one combination of the nine key attributes, and each combination to one `case_id` | ✓ 18,947 keys |
 | `run_token` is unique per case | ✓ |
 | each run holds one configuration per toolchain | ✓ 55 (run, toolchain) pairs |
+| the OCEL has exactly one compilation object per case and no other | ✓ |
+| the OCEL's `run`, `opt_level`, `seed`, `rep` and `topology` equal the CSV's | ✓ |
+| `device_qubits` equals `run_all.device(num_qubits, topology)` | ✓ 22 device sizes |
+| `mem_traced` is `False` for every case | ✓ 18,947 |
 
-The assertions were also tested on deliberately broken copies of the case table (a
-duplicated key, a `seed` that changes inside a case, a repetition in a factor run), and
-each one failed as intended.
+The missing-value checks are needed because the constancy check alone does not see a
+value that is missing in every event of a case. `device_qubits` depends only on
+`topology` and `num_qubits` (`all` and `line`: n; `grid`: the smallest rows × cols grid
+with cols = ⌈√n⌉), so the recorded values must equal what `run_all.device()` computes.
 
-**Two key attributes are not in the merged log.** Issue #3 lists `device_qubits` and
-`mem_traced` as part of the key. Neither is a column of `event_log.csv`; both are in the
-run folders' `cases.csv`.
-
-- `device_qubits` is computed by `run_all.device()` from `topology` and `num_qubits`
-  alone (`all` and `line`: n; `grid`: the smallest rows × cols grid with cols =
-  ⌈√n⌉). It is a function of two columns that are already constant per case, so it
-  cannot change the uniqueness result. It is not reconstructed in the log.
-- `mem_traced` is not reconstructed either: in the merged log it would be `False` for
-  every case, which carries no information. §3.2 shows that the log contains no memory
-  repetitions.
-
-A direct check of both columns needs the run folders' `cases.csv`, which are not in the
-repository or on Zenodo (open item, §5).
+`test_check_cases.py` changes the data in 12 ways and confirms that the matching check
+fails each time: `seed` removed from a whole case, `seed` set to an empty string,
+`run_token` removed, `seed` changed in one event, two cases with the same key, a
+repetition in a factor run, a Kirin case in `v1`, a wrong or missing `device_qubits`, a
+`mem_traced` that is `True` or missing, and an OCEL object for an unknown case. The
+unchanged data passes every check.
 
 ## 2. Run folders
 
@@ -90,7 +99,8 @@ from `kirin-fixpoint` (checked). Analyses of Kirin use `kirin-fixpoint` only.
 **Decision: memory repetitions are used only for memory measures, never for timing or
 control flow** (as proposed in D6). Memory tracing (`tracemalloc`) slows passes down.
 
-The merged log contains none of them:
+The merged log contains none of them. Directly: `mem_traced` is `False` in all 18,947
+OCEL compilation objects. Supporting evidence from the CSV alone:
 
 - `merge_logs.py` drops cases with `mem_traced == True` unless it is given
   `--include-mem-reps`, and the release command does not pass it;
@@ -102,18 +112,21 @@ The merged log contains none of them:
   set of repetitions for every circuit. The other 48 runs (the 46 factor runs and the
   EXTENDED default runs of BQSKit and PennyLane) have `rep == 0` only.
 
-`check_cases.py` asserts all of these except the first. A repetition number alone does not
-identify a memory repetition: `run_all.py` sets `mem_traced = rep >= reps`, so the memory
+`check_cases.py` asserts the `mem_traced` values and all of these except the first. A
+repetition number alone does not identify a memory repetition: `run_all.py` sets `mem_traced = rep >= reps`, so the memory
 repetition is `rep == 3` in a run with three timing repetitions but would be `rep == 1` in
 a run with one. Memory analyses must therefore use the `mem_traced` column of the run
-folders' `cases.csv`, or a merge with `--include-mem-reps`, not a filter on `rep`.
+folders' `cases.csv`, or a merge with `--include-mem-reps` (whose OCEL export then
+carries `mem_traced == True` for them), not a filter on `rep`.
 
 ### 3.3 Timing repetitions
 
 **Decision:**
 
 1. **Control flow** (sequences, variants, DFGs, conditional execution) uses
-   `rep == 0` in every cell.
+   `rep == 0` in every cell, on the trace views of
+   [activity_definition.md](activity_definition.md) (#4): `make_trace(df, "leaf")` for
+   sequences and variants.
 2. **Timing contrasts between cells** use `rep == 0` in every cell. Factor runs have only
    one timing repetition, so this is the only repetition all cells share (D1.5).
 3. **Timing within a default cell** (for example stage time shares, or the run-to-run
@@ -122,14 +135,14 @@ folders' `cases.csv`, or a merge with `--include-mem-reps`, not a filter on `rep
    BQSKit and PennyLane. A figure that mixes medians with single repetitions says so.
 
 Control flow is repeatable for four of the five toolchains. Among the compilations that
-succeed in every repetition of a default cell, the pass sequence never changes for
+succeed in every repetition of a default cell, the leaf-view sequence never changes for
 Qiskit (176 + 150 circuits), Cirq (169 + 132), PennyLane (162) or Kirin (253). The
 status of a circuit never changes across repetitions either, for any toolchain
 (`paper1/outputs/tables/rep_variability.csv`).
 
-**BQSKit exception.** With the seed fixed at 42, the pass sequence changes across the
+**BQSKit exception.** With the seed fixed at 42, the leaf-view sequence changes across the
 three v1 repetitions for **15 of the 144 CORE circuits** that succeed in all three. Each of
-the 15 has exactly two distinct sequences, which differ in length by 1 to 216 events.
+the 15 has exactly two distinct sequences, which differ in length by 2 to 60 leaf events.
 They are 4 QFT circuits (`qft_indep_n008`, `n010`, `n024`, `n032`), 10 exact QPE circuits
 (`qpeexact_indep_n006` to `n032`) and `qwalk_indep_n005`. For 11 of the 15, rep 0 shares its
 sequence with another repetition; for 4 it is the odd one out. Consequences:
@@ -158,14 +171,14 @@ are not `ok`:
 Each failed case keeps its outcome event, so it stays in case-level denominators such as
 failure rates. How each analysis treats failures (dropping them, or using the partial
 traces of Kirin's 96 compile errors) is decided in W1-06 (#6). The activity definition of
-#4 (branch `4-activity-definition`) uses the same convention: outcome rows keep failed
+#4 ([activity_definition.md](activity_definition.md)) uses the same convention: outcome rows keep failed
 cases in the denominators, and successful-run analyses select `status == "ok"`.
 
 ## 4. Summary for analyses
 
 | Analysis | Cases |
 |---|---|
-| Control flow | `status == "ok"`, `rep == 0`; Kirin from `kirin-fixpoint`; BQSKit with the 15-circuit caveat |
+| Control flow | `status == "ok"`, `rep == 0`, leaf view (`make_trace`); Kirin from `kirin-fixpoint`; BQSKit with the 15-circuit caveat |
 | Timing contrasts | `status == "ok"`, `rep == 0` |
 | Timing within a default cell | `status == "ok"`, median over timing repetitions (3 or 1, stated) |
 | Memory | memory repetitions from the run folders (`mem_traced == True`), never the merged log |
@@ -173,8 +186,6 @@ cases in the denominators, and successful-run analyses select `status == "ok"`.
 
 ## 5. Open items
 
-- Check `device_qubits` and `mem_traced` directly in the run folders' `cases.csv`
-  (`check_rq_terms.py --runs` on a machine that has `results/v2/`).
 - Identify the cause of BQSKit's run-to-run sequence changes (§3.3).
 
 ## Appendix: run table
